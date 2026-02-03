@@ -1,0 +1,120 @@
+| สิ่งที่ต้องทำ   | คำตอบ                |
+| --------------- | -------------------- |
+| หมุนทางเดียว    | ❌ ไม่ใช้ step ติดลบ  |
+| หยุดมอเตอร์     | `motorState == 0`    |
+| ป้องกันหมุนย้อน | ไม่ลด `currentAngle` |
+| ใช้กับ MQTT     | วิธีที่ 2            |
+
+วิธี1
+if (motorState == 1 && lock == false) {
+  client.publish(mqtt_status, "Working");
+  digitalWrite(LED, HIGH);
+
+  myStepper.step(512);     // หมุนไปข้างหน้าอย่างเดียว
+  currentAngle += 90;
+
+} else if (motorState == 0 && lock == false) {
+  client.publish(mqtt_status, "Stop");
+  digitalWrite(LED, LOW);
+
+  digitalWrite(23, LOW);
+  digitalWrite(21, LOW);
+  digitalWrite(22, LOW);
+  digitalWrite(19, LOW);
+}
+
+
+วิธี2
+else if (motorState == 2 && lock == false) {
+  client.publish(mqtt_status, "Working");
+  digitalWrite(LED, HIGH);
+
+  myStepper.step(512);   // ยังหมุนไปทางเดิม
+  currentAngle += 90;
+}
+
+
+
+ตย
+// ===== File: main.ino =====
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <Stepper.h>
+
+/* ---------- CONFIG ---------- */
+#define LDR_PIN 34
+#define STEPS_PER_REV 2048
+
+#define IN1 19
+#define IN2 22
+#define IN3 21
+#define IN4 23
+
+/* ---------- WIFI / MQTT ---------- */
+const char* ssid = "YOUR_WIFI";
+const char* password = "YOUR_PASS";
+
+const char* mqtt_server = "broker.hivemq.com";
+const char* mqtt_ldr = "iot/ldr";
+const char* mqtt_angle = "iot/angle";
+const char* mqtt_reset = "iot/reset";
+
+/* ---------- OBJECTS ---------- */
+Stepper stepper(STEPS_PER_REV, IN1, IN3, IN2, IN4);
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+/* ---------- STATE ---------- */
+int ldrValue = 0;
+long currentAngle = 0;
+
+/* ---------- MQTT CALLBACK ---------- */
+void callback(char* topic, byte* payload, unsigned int length) {
+  String msg;
+  for (int i = 0; i < length; i++) msg += (char)payload[i];
+
+  if (String(topic) == mqtt_reset && msg == "1") {
+    currentAngle = 0;
+  }
+}
+
+/* ---------- SETUP ---------- */
+void setup() {
+  Serial.begin(115200);
+
+  stepper.setSpeed(10);
+
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) delay(500);
+
+  client.setServer(mqtt_server, 1883);
+  client.setCallback(callback);
+
+  while (!client.connected()) {
+    client.connect("ESP32_STEP");
+  }
+
+  client.subscribe(mqtt_reset);
+}
+
+/* ---------- LOOP ---------- */
+void loop() {
+  client.loop();
+
+  ldrValue = analogRead(LDR_PIN);
+
+  if (ldrValue > 500) {
+    stepper.step(10);                 // หมุนทิศเดียว
+    currentAngle += (360.0 / STEPS_PER_REV) * 10;
+  } else {
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, LOW);
+    digitalWrite(IN3, LOW);
+    digitalWrite(IN4, LOW);
+  }
+
+  client.publish(mqtt_ldr, String(ldrValue).c_str());
+  client.publish(mqtt_angle, String(currentAngle).c_str());
+
+  delay(200);
+}
